@@ -6,9 +6,9 @@
 // RUN: %{run} %t.out
 
 // Checks that sycl_khr_free_function_kernels kernels run with the arguments
-// they are launched with, through the queue and handler launch functions, and
-// that a kernel taking a leading nd_item receives the nd_item of the calling
-// work-item.
+// they are launched with, through the queue and handler launch functions and
+// with the kernel named directly, and that a kernel taking a leading nd_item
+// receives the nd_item of the calling work-item.
 
 #include <sycl/detail/core.hpp>
 #include <sycl/ext/oneapi/free_function_queries.hpp>
@@ -85,6 +85,16 @@ int main() {
     size_t Row = i / 8, Col = i % 8;
     Failed += ip[i] != 5 + static_cast<int>((Row / 4) * 2 + Col / 4);
   }
+
+  // The kernel named directly, with the nd_item provided by the launch.
+  khr::launch_grouped(q, global, local, with_item, f, 300.0f);
+  q.wait();
+  Failed += check_with_item(f, 300.0f);
+
+  khr::launch_grouped(q, global, local, plain, f, 2.0f);
+  q.wait();
+  for (size_t i = 0; i < N; ++i)
+    Failed += f[i] != 2.0f;
 
   khr::launch_task(q, khr::kernel_function<task>, ip, 42);
   q.wait();

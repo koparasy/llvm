@@ -1035,7 +1035,7 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
     }
     Name.setIdentifier(&II, ILoc);
     Res = Actions.ActOnIdExpression(getCurScope(), ScopeSpec, TemplateKWLoc,
-                                    Name, Tok.is(tok::l_paren),
+                                    Name, isCalleeName(ILoc),
                                     isAddressOfOperand, &Validator,
                                     /*IsInlineAsmIdentifier=*/false);
     Res = tryParseCXXPackIndexingExpression(Res);
@@ -1947,9 +1947,22 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
         return PreferredType;
       };
       bool ExpressionListIsInvalid = false;
+      // In a call to a SYCL launch function, an argument at the position of a
+      // parameter declared [[clang::sycl_kernel_name]] in one of its overloads
+      // may name the free function kernel to launch. Record where such an
+      // argument starts; see isCalleeName.
+      SmallVector<unsigned, 2> KernelNameArgPositions;
+      if (OpKind == tok::l_paren && !LHS.isInvalid() && getLangOpts().isSYCL())
+        Actions.SYCL().getKernelNameArgPositions(LHS.get(),
+                                                 KernelNameArgPositions);
+      SaveAndRestore SavedKernelNameArgLoc(SYCLKernelNameArgLoc,
+                                           SourceLocation());
       if (OpKind == tok::l_paren || !LHS.isInvalid()) {
         if (Tok.isNot(tok::r_paren)) {
           if ((ExpressionListIsInvalid = ParseExpressionList(ArgExprs, [&] {
+                 if (llvm::is_contained(KernelNameArgPositions,
+                                        ArgExprs.size()))
+                   SYCLKernelNameArgLoc = Tok.getLocation();
                  PreferredType.enterFunctionArgument(Tok.getLocation(),
                                                      RunSignatureHelp);
                }))) {

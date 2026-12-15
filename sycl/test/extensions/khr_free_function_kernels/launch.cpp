@@ -3,8 +3,9 @@
 
 // Checks that the sycl_khr_free_function_kernels launch functions accept the
 // kernels and arguments the extension allows: launch_grouped launches a kernel
-// with or without a leading nd_item parameter, which is not passed. Also checks
-// that the sycl_khr_free_function_commands overloads still accept a lambda.
+// with or without a leading nd_item parameter, which is not passed, and the
+// kernel may be named directly. Also checks that the
+// sycl_khr_free_function_commands overloads still accept a lambda.
 
 #include <sycl/sycl.hpp>
 
@@ -39,7 +40,24 @@ void iota(sycl::nd_item<1>, float *) {}
 SYCL_KHR_KERNEL()
 void iota(float *) {}
 
-void test(sycl::queue q, sycl::handler &h, float *f, int *i) {
+namespace user {
+struct buf {
+  float *p;
+};
+} // namespace user
+
+// The kernel is declared after the template and found by argument-dependent
+// lookup at the point of instantiation.
+template <typename T> void launch_by_adl(sycl::queue q, T b) {
+  khr::launch_task(q, late, b);
+}
+
+namespace user {
+SYCL_KHR_KERNEL()
+void late(buf) {}
+} // namespace user
+
+void test(sycl::queue q, sycl::handler &h, float *f, int *i, user::buf b) {
   sycl::range<1> g1{8}, l1{4};
   sycl::range<2> g2{8, 8}, l2{4, 4};
   sycl::range<3> g3{8, 8, 8}, l3{4, 4, 4};
@@ -68,6 +86,21 @@ void test(sycl::queue q, sycl::handler &h, float *f, int *i) {
       f);
   khr::launch_grouped(
       q, g1, l1, khr::kernel_function<static_cast<void (*)(float *)>(iota)>, f);
+
+  // The kernel may be named directly, with or without a leading nd_item.
+  khr::launch_task(q, plain, f, 1.0f);
+  khr::launch_task(h, plain, f, 1);
+  khr::launch_task(q, no_args);
+  khr::launch_grouped(q, g1, l1, plain, f, 1.0f);
+  khr::launch_grouped(h, g2, l2, plain, f, 1.0f);
+  khr::launch_grouped(q, g1, l1, with_item, f, 1.0f);
+  khr::launch_grouped(h, g1, l1, with_item, f, 1);
+  khr::launch_grouped(q, g2, l2, with_const_item, f);
+  khr::launch_grouped(q, g3, l3, only_item);
+  // The dimensions of the nd_item are those of the range.
+  khr::launch_grouped(q, g2, l2, fill, i, 1);
+  khr::launch_grouped(h, g1, l1, fill, f, 1.0f);
+  launch_by_adl(q, b);
 
   khr::launch_grouped(q, g1, l1, [=](sycl::nd_item<1>) {});
   khr::launch_grouped(h, g1, l1, [=](sycl::nd_item<1>) {});

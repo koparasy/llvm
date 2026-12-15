@@ -1729,6 +1729,14 @@ def SYCLDeviceOnly : InheritableAttr {
 }
 def : MutualExclusions<[SYCLDevice, SYCLDeviceOnly]>;
 
+def SYCLKernelName : InheritableParamAttr {
+  let Spellings = [Clang<"sycl_kernel_name">];
+  let Subjects = SubjectList<[ParmVar]>;
+  let Args = [TypeArgument<"ImplicitArgType", /*opt=*/1>];
+  let LangOpts = [SYCLIsDevice, SYCLIsHost];
+  let Documentation = [SYCLKernelNameDocs];
+}
+
 def SYCLGlobalVar : InheritableAttr {
   let Spellings = [GNU<"sycl_global_var">];
   let Subjects = SubjectList<[GlobalStorageNonLocalVar], ErrorDiag>;
@@ -1827,13 +1835,15 @@ def SYCLType: InheritableAttr {
                             "specialization_id", "kernel_handler",
                             "no_alias", "accessor_property_list", "group",
                             "private_memory", "aspect", "annotated_ptr", "annotated_arg",
-                            "stream", "sampler", "host_pipe", "multi_ptr", "nd_item"],
+                            "stream", "sampler", "host_pipe", "multi_ptr", "nd_item",
+                            "kernel_function"],
                            ["accessor", "local_accessor", "dynamic_local_accessor",
                            "work_group_memory", "dynamic_work_group_memory",
                             "specialization_id", "kernel_handler",
                             "no_alias", "accessor_property_list", "group",
                             "private_memory", "aspect", "annotated_ptr", "annotated_arg",
-                            "stream", "sampler", "host_pipe", "multi_ptr", "nd_item"]>];
+                            "stream", "sampler", "host_pipe", "multi_ptr", "nd_item",
+                            "kernel_function"]>];
   // Only used internally by SYCL implementation
   let Documentation = [InternalOnly];
 }

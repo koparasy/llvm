@@ -32,11 +32,27 @@
 #define SYCL_KHR_KERNEL()
 #endif
 
+// Lets a launch function's kernel argument name the kernel directly. With
+// __SYCL_KHR_KERNEL_NAME_IMPLICIT(T), the named kernel may also take a leading
+// parameter of type T, which the launch provides.
+#if defined(__has_cpp_attribute)
+#if __has_cpp_attribute(clang::sycl_kernel_name)
+#define __SYCL_KHR_KERNEL_NAME [[clang::sycl_kernel_name]]
+#define __SYCL_KHR_KERNEL_NAME_IMPLICIT(T) [[clang::sycl_kernel_name(T)]]
+#endif
+#endif
+#ifndef __SYCL_KHR_KERNEL_NAME
+#define __SYCL_KHR_KERNEL_NAME
+#define __SYCL_KHR_KERNEL_NAME_IMPLICIT(T)
+#endif
+
 namespace sycl {
 inline namespace _V1 {
 namespace khr {
 
-template <auto *Func> struct kernel_function_s {};
+// Identifies a free function kernel. A launch function's parameter of this
+// type may take the kernel's name (see __SYCL_KHR_KERNEL_NAME).
+template <auto *Func> struct __SYCL_TYPE(kernel_function) kernel_function_s {};
 
 template <auto *Func> inline constexpr kernel_function_s<Func> kernel_function;
 
@@ -111,7 +127,8 @@ namespace khr {
 template <auto *Func, typename... Args>
 sycl::detail::khr_free_function_kernels::enable_if_task_launchable_t<Func,
                                                                      Args...>
-launch_task(const queue &q, kernel_function_s<Func>, Args &&...args) {
+launch_task(const queue &q, __SYCL_KHR_KERNEL_NAME kernel_function_s<Func>,
+            Args &&...args) {
   namespace ffk = sycl::detail::khr_free_function_kernels;
   ext::oneapi::experimental::detail::single_task_free_submit<
       ffk::params_t<Func>, Args...>(q,
@@ -122,7 +139,8 @@ launch_task(const queue &q, kernel_function_s<Func>, Args &&...args) {
 template <auto *Func, typename... Args>
 sycl::detail::khr_free_function_kernels::enable_if_task_launchable_t<Func,
                                                                      Args...>
-launch_task(handler &h, kernel_function_s<Func>, Args &&...args) {
+launch_task(handler &h, __SYCL_KHR_KERNEL_NAME kernel_function_s<Func>,
+            Args &&...args) {
   namespace ffk = sycl::detail::khr_free_function_kernels;
   ext::oneapi::experimental::detail::setKernelArgs<ffk::params_t<Func>>(
       h, std::forward<Args>(args)...);
@@ -136,7 +154,9 @@ template <auto *Func, int Dims, typename... Args>
 sycl::detail::khr_free_function_kernels::enable_if_grouped_launchable_t<
     Func, Dims, Args...>
 launch_grouped(const queue &q, range<Dims> global, range<Dims> local,
-               kernel_function_s<Func>, Args &&...args) {
+               __SYCL_KHR_KERNEL_NAME_IMPLICIT(nd_item<Dims>)
+                   kernel_function_s<Func>,
+               Args &&...args) {
   namespace ffk = sycl::detail::khr_free_function_kernels;
   ext::oneapi::experimental::detail::nd_launch_free_submit<
       Dims, ffk::kernel_arg_params_t<Func>, Args...>(
@@ -148,7 +168,9 @@ template <auto *Func, int Dims, typename... Args>
 sycl::detail::khr_free_function_kernels::enable_if_grouped_launchable_t<
     Func, Dims, Args...>
 launch_grouped(handler &h, range<Dims> global, range<Dims> local,
-               kernel_function_s<Func>, Args &&...args) {
+               __SYCL_KHR_KERNEL_NAME_IMPLICIT(nd_item<Dims>)
+                   kernel_function_s<Func>,
+               Args &&...args) {
   namespace ffk = sycl::detail::khr_free_function_kernels;
   ext::oneapi::experimental::detail::setKernelArgs<
       ffk::kernel_arg_params_t<Func>>(h, std::forward<Args>(args)...);
