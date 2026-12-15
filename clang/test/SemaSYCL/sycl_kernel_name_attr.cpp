@@ -13,7 +13,13 @@
 #define KERNEL                                                                 \
   [[__sycl_detail__::add_ir_attributes_function("sycl-khr-kernel", 1)]]
 
-template <auto *F> struct kernel_function_s {};
+// The class template of a [[clang::sycl_kernel_name]] parameter's type is
+// marked as the SYCL kernel function type (checked by the device compilation,
+// which keeps the marker); a forward declaration may precede the marked
+// definition.
+template <auto *F> struct kernel_function_s;
+template <auto *F>
+struct [[__sycl_detail__::sycl_type(kernel_function)]] kernel_function_s {};
 template <auto *F> constexpr kernel_function_s<F> kernel_function{};
 
 struct queue {};
@@ -91,8 +97,28 @@ void errors(queue q, int *i) {
   // expected-note@#plain {{candidate function not viable}}
 }
 
-// expected-error@+1 {{parameter declared 'sycl_kernel_name' has type 'int', which is not a specialization of a class template}}
+// The parameter's type must specialize the kernel function class template.
+// expected-error@+1 {{parameter declared 'sycl_kernel_name' has type 'int', which is not a specialization of a SYCL kernel function class template}}
 void bad_param(queue, [[clang::sycl_kernel_name]] int);
+template <auto *F> struct unmarked_s {};
+// device-error@+2 {{parameter declared 'sycl_kernel_name' has type 'unmarked_s<F>', which is not a specialization of a SYCL kernel function class template}}
+template <auto *F>
+void unmarked_param(queue, [[clang::sycl_kernel_name]] unmarked_s<F>);
+template <auto *F>
+struct [[__sycl_detail__::sycl_type(kernel_function)]] other_kernel_function_s {};
+
+// Overloads that take the kernel at the same position must agree on the class
+// template of its parameter.
+template <auto *F>
+void mismatch(queue, [[clang::sycl_kernel_name]] kernel_function_s<F>, int *); // #mismatch1
+template <auto *F>
+void mismatch(queue, [[clang::sycl_kernel_name]] other_kernel_function_s<F>, float *); // #mismatch2
+void mismatched(queue q, int *i) {
+  // expected-error@+3 {{overloads of 'mismatch' take different kernel function types for argument 2}}
+  // expected-note@#mismatch1 {{kernel function parameter of type 'kernel_function_s<F>' declared here}}
+  // expected-note@#mismatch2 {{kernel function parameter of type 'other_kernel_function_s<F>' declared here}}
+  mismatch(q, plain, i);
+}
 
 // expected-warning@+1 {{'clang::sycl_kernel_name' attribute only applies to parameters}}
 [[clang::sycl_kernel_name]] int not_a_param;

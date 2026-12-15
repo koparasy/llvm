@@ -6261,13 +6261,26 @@ FunctionDecl *SemaSYCL::ResolveKernelName(Expr *Kernel, ArrayRef<Expr *> Args,
 
 // The class template that a [[clang::sycl_kernel_name]] parameter's type
 // specializes with the kernel as its template argument, e.g. kernel_function_s
-// for kernel_function_s<Func>; null if its type is not such a specialization.
-static ClassTemplateDecl *getKernelNameParamTemplate(const ParmVarDecl *PVD) {
+// for kernel_function_s<Func>; null if its type is not a specialization of a
+// class template marked as the SYCL kernel function type. The marker is a
+// sycl_type attribute, which only the device compilation keeps, so the host
+// compilation accepts any class template.
+static ClassTemplateDecl *getKernelNameParamTemplate(const LangOptions &LO,
+                                                     const ParmVarDecl *PVD) {
   QualType Ty = PVD->getType().getNonReferenceType();
   const auto *TST = Ty->getAs<TemplateSpecializationType>();
-  return TST ? dyn_cast_or_null<ClassTemplateDecl>(
-                   TST->getTemplateName().getAsTemplateDecl())
-             : nullptr;
+  auto *Template = TST ? dyn_cast_or_null<ClassTemplateDecl>(
+                             TST->getTemplateName().getAsTemplateDecl())
+                       : nullptr;
+  if (!Template || !LO.SYCLIsDevice)
+    return Template;
+  // The marker may be on a later redeclaration, e.g. on the definition after
+  // a forward declaration.
+  for (const TagDecl *RD : Template->getTemplatedDecl()->redecls())
+    if (const auto *Attr = RD->getAttr<SYCLTypeAttr>())
+      return Attr->getType() == SYCLTypeAttr::kernel_function ? Template
+                                                              : nullptr;
+  return nullptr;
 }
 
 // The parameters of the functions that a call to Fn may select that are
@@ -6328,6 +6341,27 @@ bool SemaSYCL::RewriteKernelNameArgument(Expr *Fn, MultiExprArg Args,
   unsigned Idx = Slot->first;
   Expr *Name = Args[Idx];
 
+  // The overloads that take the kernel at this position must agree on the
+  // class template of its parameter: the argument is replaced before overload
+  // resolution selects one of them.
+  ClassTemplateDecl *Template =
+      getKernelNameParamTemplate(getLangOpts(), Slot->second);
+  assert(Template && "checked when the attribute was applied");
+  for (const auto &P : Params) {
+    if (P.first != Idx ||
+        getKernelNameParamTemplate(getLangOpts(), P.second)
+                ->getCanonicalDecl() == Template->getCanonicalDecl())
+      continue;
+    Diag(Name->getBeginLoc(), diag::err_sycl_kernel_name_param_mismatch)
+        << cast<FunctionDecl>(P.second->getDeclContext())->getDeclName()
+        << Idx + 1;
+    Diag(Slot->second->getLocation(), diag::note_sycl_kernel_name_param)
+        << Slot->second->getType();
+    Diag(P.second->getLocation(), diag::note_sycl_kernel_name_param)
+        << P.second->getType();
+    return true;
+  }
+
   FunctionDecl *Kernel =
       ResolveKernelName(Name, Args.drop_front(Idx + 1), RParenLoc,
                         /*ForLaunch=*/true);
@@ -6336,8 +6370,6 @@ bool SemaSYCL::RewriteKernelNameArgument(Expr *Fn, MultiExprArg Args,
 
   // Pass a value of the parameter's class template specialized for the
   // selected kernel, e.g. kernel_function_s<&K>.
-  ClassTemplateDecl *Template = getKernelNameParamTemplate(Slot->second);
-  assert(Template && "checked when the attribute was applied");
   SourceLocation Loc = Name->getBeginLoc();
   ExprResult KernelRef =
       SemaRef.BuildDeclRefExpr(Kernel, Kernel->getType(), VK_LValue, Loc);
@@ -8774,7 +8806,7 @@ static bool CheckSYCLKernelName(Sema &S, SourceLocation Loc,
 
 void SemaSYCL::handleSYCLKernelNameAttr(Decl *D, const ParsedAttr &AL) {
   auto *PVD = cast<ParmVarDecl>(D);
-  if (!getKernelNameParamTemplate(PVD)) {
+  if (!getKernelNameParamTemplate(getLangOpts(), PVD)) {
     Diag(PVD->getLocation(), diag::err_sycl_kernel_name_param_type)
         << PVD->getType();
     return;

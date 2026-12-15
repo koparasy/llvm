@@ -46,7 +46,9 @@ namespace sycl {
 inline namespace _V1 {
 namespace khr {
 
-template <auto *Func> struct kernel_function_s {};
+// Identifies a free function kernel. A launch function's parameter of this
+// type may take the kernel's name (see __SYCL_KHR_KERNEL_NAME).
+template <auto *Func> struct __SYCL_TYPE(kernel_function) kernel_function_s {};
 
 template <auto *Func> inline constexpr kernel_function_s<Func> kernel_function;
 

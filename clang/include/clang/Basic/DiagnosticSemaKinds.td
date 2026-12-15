@@ -14101,7 +14101,11 @@ def err_sycl_resolve_kernel_function_declared_after : Error<
   "visible during device compilation; declare the kernel before the launch">;
 def err_sycl_kernel_name_param_type : Error<
   "parameter declared 'sycl_kernel_name' has type %0, which is not a "
-  "specialization of a class template">;
+  "specialization of a SYCL kernel function class template">;
+def err_sycl_kernel_name_param_mismatch : Error<
+  "overloads of %0 take different kernel function types for argument %1">;
+def note_sycl_kernel_name_param : Note<
+  "kernel function parameter of type %0 declared here">;
 def err_sycl_resolve_kernel_function_not_a_call : Error<
   "%select{argument to '__builtin_sycl_resolve_kernel_function' must be a call "
   "to|kernel argument must name}0 a SYCL free function kernel">;
