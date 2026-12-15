@@ -45,6 +45,25 @@ template <auto *Func> struct is_kernel {
 
 template <auto *Func>
 inline constexpr bool is_kernel_v = is_kernel<Func>::value;
+} // namespace ext::oneapi::experimental
+
+namespace detail {
+// Whether Func is decorated with SYCL_KHR_KERNEL. The integration header
+// specializes it for each such kernel; as with is_kernel, it is true for any
+// function during device compilation.
+template <auto *Func> struct is_khr_kernel {
+#ifdef __SYCL_DEVICE_ONLY__
+  static constexpr bool value = true;
+#else
+  static constexpr bool value = false;
+#endif
+};
+
+template <auto *Func>
+inline constexpr bool is_khr_kernel_v = is_khr_kernel<Func>::value;
+} // namespace detail
+
+namespace ext::oneapi::experimental {
 
 namespace detail {
 // A struct with special type is a struct type that contains special types
