@@ -3,8 +3,8 @@
 
 // Checks that the sycl_khr_free_function_kernels launch functions accept the
 // kernels and arguments the extension allows: launch_grouped launches a kernel
-// with or without a leading nd_item parameter, which is not passed, and a
-// kernel without one may be named directly. Also checks that the
+// with or without a leading nd_item parameter, which is not passed, and the
+// kernel may be named directly. Also checks that the
 // sycl_khr_free_function_commands overloads still accept a lambda.
 
 #include <sycl/sycl.hpp>
@@ -87,12 +87,19 @@ void test(sycl::queue q, sycl::handler &h, float *f, int *i, user::buf b) {
   khr::launch_grouped(
       q, g1, l1, khr::kernel_function<static_cast<void (*)(float *)>(iota)>, f);
 
-  // The kernel may be named directly.
+  // The kernel may be named directly, with or without a leading nd_item.
   khr::launch_task(q, plain, f, 1.0f);
   khr::launch_task(h, plain, f, 1);
   khr::launch_task(q, no_args);
   khr::launch_grouped(q, g1, l1, plain, f, 1.0f);
   khr::launch_grouped(h, g2, l2, plain, f, 1.0f);
+  khr::launch_grouped(q, g1, l1, with_item, f, 1.0f);
+  khr::launch_grouped(h, g1, l1, with_item, f, 1);
+  khr::launch_grouped(q, g2, l2, with_const_item, f);
+  khr::launch_grouped(q, g3, l3, only_item);
+  // The dimensions of the nd_item are those of the range.
+  khr::launch_grouped(q, g2, l2, fill, i, 1);
+  khr::launch_grouped(h, g1, l1, fill, f, 1.0f);
   launch_by_adl(q, b);
 
   khr::launch_grouped(q, g1, l1, [=](sycl::nd_item<1>) {});

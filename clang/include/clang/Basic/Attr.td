@@ -1732,6 +1732,7 @@ def : MutualExclusions<[SYCLDevice, SYCLDeviceOnly]>;
 def SYCLKernelName : InheritableParamAttr {
   let Spellings = [Clang<"sycl_kernel_name">];
   let Subjects = SubjectList<[ParmVar]>;
+  let Args = [TypeArgument<"ImplicitArgType", /*opt=*/1>];
   let LangOpts = [SYCLIsDevice, SYCLIsHost];
   let Documentation = [SYCLKernelNameDocs];
 }

@@ -36,6 +36,8 @@
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/ParsedAttr.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/Template.h"
+#include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/APSInt.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -6234,9 +6236,36 @@ ExprResult SemaSYCL::BuildSYCLResolveKernelFunctionCall(CallExpr *TheCall) {
                                    CK_FunctionToPointerDecay);
 }
 
+// The name of the function or overload set that Kernel names.
+static DeclarationName getKernelName(const Expr *Kernel) {
+  Kernel = Kernel->IgnoreParens();
+  if (const auto *OE = dyn_cast<OverloadExpr>(Kernel))
+    return OE->getName();
+  return cast<DeclRefExpr>(Kernel)->getDecl()->getDeclName();
+}
+
+// Whether some function that Kernel names takes NumArgs parameters, or may be a
+// template or variadic function that does.
+static bool mayTakeArgs(const Expr *Kernel, unsigned NumArgs) {
+  auto Takes = [&](const NamedDecl *ND) {
+    ND = ND->getUnderlyingDecl();
+    if (isa<FunctionTemplateDecl>(ND))
+      return true;
+    const auto *FD = dyn_cast<FunctionDecl>(ND);
+    return FD && (FD->getNumParams() == NumArgs || FD->isVariadic());
+  };
+  Kernel = Kernel->IgnoreParens();
+  if (const auto *OE = dyn_cast<OverloadExpr>(Kernel))
+    return llvm::any_of(OE->decls(), Takes);
+  return Takes(cast<DeclRefExpr>(Kernel)->getDecl());
+}
+
 // Resolve the kernel named by a launch function's argument the way the
-// unevaluated call kernel-name(args...) would.
+// unevaluated call kernel-name(args...) would, or the call with a leading
+// argument of one of ImplicitArgTypes, which the launch provides (e.g. the
+// nd_item of the calling work-item).
 FunctionDecl *SemaSYCL::ResolveKernelName(Expr *Kernel, ArrayRef<Expr *> Args,
+                                          ArrayRef<QualType> ImplicitArgTypes,
                                           SourceLocation RParenLoc,
                                           bool ForLaunch) {
   if (!isa<OverloadExpr>(Kernel->IgnoreParens()) &&
@@ -6246,16 +6275,79 @@ FunctionDecl *SemaSYCL::ResolveKernelName(Expr *Kernel, ArrayRef<Expr *> Args,
         << ForLaunch;
     return nullptr;
   }
-  // TODO: a kernel whose first parameter is an nd_item is launched without an
-  // argument for it, so it is not selected by kernel-name(args...).
   EnterExpressionEvaluationContext Unevaluated(
       SemaRef, Sema::ExpressionEvaluationContext::Unevaluated);
-  SmallVector<Expr *, 8> CallArgs(Args);
-  // Diagnosed the way the parser diagnoses the call kernel-name(args...).
-  ExprResult Call = SemaRef.ActOnCallExpr(
-      /*Scope=*/nullptr, Kernel, Kernel->getEndLoc(), CallArgs, RParenLoc);
-  if (Call.isInvalid() || Call.get()->containsErrors())
+
+  // Build the call with no leading argument (a null ImplicitArgType) or with a
+  // leading argument of ImplicitArgType. Unless Diagnose is set, the call is
+  // built without diagnostics and fails if it would be diagnosed.
+  auto BuildCall = [&](QualType ImplicitArgType, bool Diagnose) {
+    SmallVector<Expr *, 8> CallArgs;
+    if (!ImplicitArgType.isNull())
+      CallArgs.push_back(new (getASTContext()) OpaqueValueExpr(
+          Kernel->getBeginLoc(), ImplicitArgType.getNonReferenceType(),
+          VK_PRValue));
+    CallArgs.append(Args.begin(), Args.end());
+    auto Build = [&]() -> ExprResult {
+      ExprResult Call = SemaRef.ActOnCallExpr(
+          /*Scope=*/nullptr, Kernel, Kernel->getEndLoc(), CallArgs, RParenLoc);
+      if (Call.isInvalid() || Call.get()->containsErrors())
+        return ExprError();
+      return Call;
+    };
+    if (Diagnose)
+      return Build();
+    Sema::TentativeAnalysisScope Tentative(SemaRef);
+    Sema::SFINAETrap Trap(SemaRef);
+    ExprResult Call = Build();
+    return Trap.hasErrorOccurred() ? ExprError() : Call;
+  };
+
+  // The forms the kernel may be launched in: without a leading argument, and
+  // with each of the leading arguments that the launch provides.
+  SmallVector<QualType, 2> Forms{QualType()};
+  Forms.append(ImplicitArgTypes.begin(), ImplicitArgTypes.end());
+  SmallVector<std::pair<QualType, const FunctionDecl *>, 2> Viable;
+  for (QualType Form : Forms) {
+    ExprResult Call = BuildCall(Form, /*Diagnose=*/false);
+    if (Call.isUsable())
+      if (const auto *CE = dyn_cast<CallExpr>(Call.get()->IgnoreParens()))
+        Viable.emplace_back(Form, CE->getDirectCallee());
+  }
+
+  if (Viable.size() > 1) {
+    DeclarationName Name = getKernelName(Kernel);
+    QualType ImplicitArgType =
+        Viable[0].first.isNull() ? Viable[1].first : Viable[0].first;
+    Diag(Kernel->getBeginLoc(), diag::err_sycl_kernel_name_ambiguous)
+        << Name << ImplicitArgType;
+    for (const auto &[Form, FD] : Viable)
+      if (FD)
+        Diag(FD->getLocation(), diag::note_sycl_kernel_name_candidate)
+            << FD << FD->getType();
+    Diag(Kernel->getBeginLoc(), diag::note_sycl_kernel_name_select)
+        << Name.getAsString();
     return nullptr;
+  }
+
+  // Diagnose the call in the selected form or, if none, in the form whose
+  // number of arguments the kernel may take.
+  QualType Form;
+  if (!Viable.empty())
+    Form = Viable[0].first;
+  else
+    for (QualType ImplicitArgType : ImplicitArgTypes)
+      if (mayTakeArgs(Kernel, Args.size() + 1)) {
+        Form = ImplicitArgType;
+        break;
+      }
+  ExprResult Call = BuildCall(Form, /*Diagnose=*/true);
+  if (!Call.isUsable()) {
+    if (!Form.isNull())
+      Diag(Kernel->getBeginLoc(), diag::note_sycl_kernel_name_implicit_arg)
+          << getKernelName(Kernel) << Form;
+    return nullptr;
+  }
   return checkResolvedKernelCall(Call.get(), ForLaunch);
 }
 
@@ -6321,6 +6413,66 @@ static bool isFunctionNameArgument(const Expr *Arg) {
          (isa<DeclRefExpr>(Arg) && Arg->getType()->isFunctionType());
 }
 
+// The type of the leading argument that the launch provides to the kernel
+// for the [[clang::sycl_kernel_name]] parameter PVD, given the launch
+// arguments that precede the kernel: the attribute's type argument, with the
+// launch function's template arguments deduced from those arguments (e.g.
+// sycl::nd_item<Dims> with Dims deduced from a range<Dims> argument). Null if
+// the attribute has no type argument or the deduction fails, in which case
+// that launch function cannot launch the kernel with these arguments anyway.
+static QualType getImplicitKernelArgType(Sema &S, const ParmVarDecl *PVD,
+                                         ArrayRef<Expr *> PrecedingArgs,
+                                         SourceLocation Loc) {
+  TypeSourceInfo *TSI =
+      PVD->getAttr<SYCLKernelNameAttr>()->getImplicitArgTypeLoc();
+  if (!TSI)
+    return QualType();
+  if (!TSI->getType()->isDependentType())
+    return TSI->getType();
+  const auto *FD = cast<FunctionDecl>(PVD->getDeclContext());
+  FunctionTemplateDecl *FTD = FD->getDescribedFunctionTemplate();
+  if (!FTD)
+    return QualType();
+
+  // Deduce from each preceding parameter whose type depends on the template
+  // parameters, as for a call ([temp.deduct.call]): from the parameter's type
+  // without references and cv-qualifiers, against the argument's type.
+  SmallVector<TemplateArgument, 4> Ps, As;
+  for (unsigned I = 0, N = std::min<unsigned>(PrecedingArgs.size(),
+                                              FD->getNumParams());
+       I != N; ++I) {
+    QualType P = FD->getParamDecl(I)->getType();
+    if (!P->isDependentType())
+      continue;
+    if (isa<PackExpansionType>(P))
+      break;
+    Ps.push_back(P.getNonReferenceType().getUnqualifiedType());
+    As.push_back(PrecedingArgs[I]->getType().getUnqualifiedType());
+  }
+  TemplateParameterList *Params = FTD->getTemplateParameters();
+  sema::TemplateDeductionInfo Info(Loc);
+  SmallVector<DeducedTemplateArgument, 4> Deduced(Params->size());
+  if (S.DeduceTemplateArguments(Params, Ps, As, Info, Deduced,
+                                /*NumberOfArgumentsMustMatch=*/true) !=
+      TemplateDeductionResult::Success)
+    return QualType();
+
+  // Substitute the deduced arguments; a template parameter that the type
+  // argument names must have been deduced.
+  SmallVector<TemplateArgument, 4> Converted(Deduced.begin(), Deduced.end());
+  Sema::InstantiatingTemplate Inst(
+      S, Loc, FTD, Converted,
+      Sema::CodeSynthesisContext::DeducedTemplateArgumentSubstitution);
+  if (Inst.isInvalid())
+    return QualType();
+  Sema::SFINAETrap Trap(S);
+  MultiLevelTemplateArgumentList Args(FTD, Converted, /*Final=*/false);
+  TypeSourceInfo *Subst = S.SubstType(TSI, Args, Loc, DeclarationName());
+  if (!Subst || Trap.hasErrorOccurred() || Subst->getType()->isDependentType())
+    return QualType();
+  return Subst->getType();
+}
+
 bool SemaSYCL::RewriteKernelNameArgument(Expr *Fn, MultiExprArg Args,
                                          SourceLocation RParenLoc) {
   SmallVector<std::pair<unsigned, const ParmVarDecl *>, 4> Params;
@@ -6336,8 +6488,19 @@ bool SemaSYCL::RewriteKernelNameArgument(Expr *Fn, MultiExprArg Args,
       Params, [&](const std::pair<unsigned, const ParmVarDecl *> &P) {
         return P.first < Args.size() && isFunctionNameArgument(Args[P.first]);
       });
-  if (Slot == Params.end())
+  if (Slot == Params.end()) {
+    // A function pointer, e.g. a cast that selects an overload, is not a name:
+    // it is passed with kernel_function<...>.
+    for (const auto &P : Params)
+      if (P.first < Args.size() &&
+          Args[P.first]->getType()->isFunctionPointerType()) {
+        Diag(Args[P.first]->getBeginLoc(),
+             diag::err_sycl_kernel_name_not_a_name)
+            << Args[P.first]->getSourceRange();
+        return true;
+      }
     return false;
+  }
   unsigned Idx = Slot->first;
   Expr *Name = Args[Idx];
 
@@ -6362,9 +6525,23 @@ bool SemaSYCL::RewriteKernelNameArgument(Expr *Fn, MultiExprArg Args,
     return true;
   }
 
+  // The leading arguments that the launch functions taking the kernel at this
+  // position provide to it.
+  SmallVector<QualType, 2> ImplicitArgTypes;
+  for (const auto &P : Params) {
+    if (P.first != Idx)
+      continue;
+    QualType T = getImplicitKernelArgType(
+        SemaRef, P.second, Args.take_front(Idx), Name->getBeginLoc());
+    if (!T.isNull() && llvm::none_of(ImplicitArgTypes, [&](QualType U) {
+          return getASTContext().hasSameType(T, U);
+        }))
+      ImplicitArgTypes.push_back(T);
+  }
+
   FunctionDecl *Kernel =
-      ResolveKernelName(Name, Args.drop_front(Idx + 1), RParenLoc,
-                        /*ForLaunch=*/true);
+      ResolveKernelName(Name, Args.drop_front(Idx + 1), ImplicitArgTypes,
+                        RParenLoc, /*ForLaunch=*/true);
   if (!Kernel)
     return true;
 
@@ -8811,7 +8988,15 @@ void SemaSYCL::handleSYCLKernelNameAttr(Decl *D, const ParsedAttr &AL) {
         << PVD->getType();
     return;
   }
-  D->addAttr(::new (getASTContext()) SYCLKernelNameAttr(getASTContext(), AL));
+  TypeSourceInfo *ImplicitArgType = nullptr;
+  if (AL.hasParsedType()) {
+    QualType T = SemaRef.GetTypeFromParser(AL.getTypeArg(), &ImplicitArgType);
+    if (!ImplicitArgType)
+      ImplicitArgType =
+          getASTContext().getTrivialTypeSourceInfo(T, AL.getLoc());
+  }
+  D->addAttr(::new (getASTContext())
+                 SYCLKernelNameAttr(getASTContext(), AL, ImplicitArgType));
 }
 
 void SemaSYCL::handleSYCLExternalAttr(Decl *D, const ParsedAttr &AL) {

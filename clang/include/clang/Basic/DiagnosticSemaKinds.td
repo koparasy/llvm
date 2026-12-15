@@ -14106,6 +14106,18 @@ def err_sycl_kernel_name_param_mismatch : Error<
   "overloads of %0 take different kernel function types for argument %1">;
 def note_sycl_kernel_name_param : Note<
   "kernel function parameter of type %0 declared here">;
+def err_sycl_kernel_name_not_a_name : Error<
+  "kernel argument must name a SYCL free function kernel; to pass a function "
+  "pointer or to select an overload, use 'kernel_function<...>'">;
+def err_sycl_kernel_name_ambiguous : Error<
+  "free function kernel %0 is ambiguous: it can be launched with or without a "
+  "leading argument of type %1">;
+def note_sycl_kernel_name_candidate : Note<"candidate kernel %0 of type %1">;
+def note_sycl_kernel_name_select : Note<
+  "use 'kernel_function<static_cast<...>(%0)>' to select a kernel">;
+def note_sycl_kernel_name_implicit_arg : Note<
+  "free function kernel %0 is resolved as if called with a leading argument "
+  "of type %1">;
 def err_sycl_resolve_kernel_function_not_a_call : Error<
   "%select{argument to '__builtin_sycl_resolve_kernel_function' must be a call "
   "to|kernel argument must name}0 a SYCL free function kernel">;

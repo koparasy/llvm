@@ -8,7 +8,10 @@
 // kernel-name(args...) would be, with the arguments that follow it, and the
 // argument is replaced by a value of the parameter's class template
 // specialized for the selected kernel, before overload resolution of the
-// launch call.
+// launch call. With a type argument, the kernel may instead take a leading
+// parameter of that type, which the launch provides; the type may name the
+// launch function's template parameters, deduced from the arguments that
+// precede the kernel.
 
 #define KERNEL                                                                 \
   [[__sycl_detail__::add_ir_attributes_function("sycl-khr-kernel", 1)]]
@@ -122,3 +125,68 @@ void mismatched(queue q, int *i) {
 
 // expected-warning@+1 {{'clang::sycl_kernel_name' attribute only applies to parameters}}
 [[clang::sycl_kernel_name]] int not_a_param;
+
+namespace grouped {
+template <int D> struct range {};
+template <int D> struct nd_item {
+  nd_item() = delete;
+};
+
+// A grouped launch: the kernel may take a leading nd_item<D> for a launch
+// over range<D>.
+template <auto *F, int D, typename... Args>
+kernel_function_s<F> launch(queue, range<D>,
+                            [[clang::sycl_kernel_name(nd_item<D>)]]
+                            kernel_function_s<F>,
+                            Args &&...) {
+  return {};
+}
+
+KERNEL void with_item(nd_item<1>, float *, float) {} // #with_item
+KERNEL void without_item(float *, float) {}
+template <int D, typename T> KERNEL void dims(nd_item<D>, T *) {}
+template <typename T> KERNEL void any(T, float *) {}
+KERNEL void both(nd_item<1>, float *) {} // #both1
+KERNEL void both(float *) {}             // #both2
+KERNEL void item2(nd_item<2>, float *) {} // #item2
+
+void launches(queue q, range<1> r1, range<2> r2, float *f, int *i) {
+  // The leading nd_item is provided by the launch.
+  static_assert(LAUNCHES(launch(q, r1, with_item, f, 1.0f), with_item));
+  static_assert(LAUNCHES(launch(q, r1, without_item, f, 1.0f), without_item));
+  // Its dimensions are those of the range.
+  static_assert(LAUNCHES(launch(q, r2, dims, i), dims<2, int>));
+  static_assert(LAUNCHES(launch(q, r1, any, f), any<nd_item<1>>));
+  // A cast selects one of the overloads in the explicit form.
+  static_assert(
+      LAUNCHES(launch(q, r1,
+                      kernel_function<static_cast<void (*)(nd_item<1>, float *)>(
+                          both)>,
+                      f),
+               static_cast<void (*)(nd_item<1>, float *)>(both)));
+  static_assert(LAUNCHES(
+      launch(q, r1, kernel_function<static_cast<void (*)(float *)>(both)>, f),
+      static_cast<void (*)(float *)>(both)));
+}
+
+void errors(queue q, range<1> r1, float *f) {
+  // Both forms select a kernel.
+  // expected-error@+4 {{free function kernel 'both' is ambiguous: it can be launched with or without a leading argument of type 'nd_item<1>'}}
+  // expected-note@#both1 {{candidate kernel 'both' of type 'void (nd_item<1>, float *)'}}
+  // expected-note@#both2 {{candidate kernel 'both' of type 'void (float *)'}}
+  // expected-note@+1 {{use 'kernel_function<static_cast<...>(both)>' to select a kernel}}
+  launch(q, r1, both, f);
+  // A cast is not a name.
+  // expected-error@+1 {{kernel argument must name a SYCL free function kernel; to pass a function pointer or to select an overload, use 'kernel_function<...>'}}
+  launch(q, r1, static_cast<void (*)(float *)>(both), f);
+  // The kernel's nd_item has other dimensions than the range.
+  // expected-error@+3 {{no matching function for call to 'item2'}}
+  // expected-note@#item2 {{candidate function not viable: no known conversion from 'nd_item<1>' to 'nd_item<2>' for 1st argument}}
+  // expected-note@+1 {{free function kernel 'item2' is resolved as if called with a leading argument of type 'nd_item<1>'}}
+  launch(q, r1, item2, f);
+  // Without a type argument, the launch provides no nd_item.
+  // expected-error@+2 {{no matching function for call to 'with_item'}}
+  // expected-note@#with_item {{candidate function not viable}}
+  ::launch(q, with_item, f, 1.0f);
+}
+} // namespace grouped

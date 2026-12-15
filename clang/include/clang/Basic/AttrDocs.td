@@ -3921,6 +3921,15 @@ function kernel instead. The compiler resolves the name the way the call
 ``name(args...)`` would, where ``args`` are the arguments that follow it in the
 launch call, and passes a value of the specialization for the selected kernel.
 An unqualified name is looked up with argument-dependent lookup, as in a call.
+The argument must be a name: to pass a function pointer, or to select one of
+several kernels with a cast, pass the specialization explicitly.
+
+With a type argument, ``[[clang::sycl_kernel_name(T)]]``, the kernel may
+instead take a leading parameter of type ``T``, which the launch function
+provides: the name is also resolved as ``name(t, args...)`` for a value ``t`` of
+type ``T``. ``T`` may name template parameters of the launch function, which
+are deduced from the arguments that precede the kernel. Exactly one of the two
+forms must select a kernel; if both do, the call is ambiguous.
 
 .. code-block:: c++
 
@@ -3931,6 +3940,16 @@ An unqualified name is looked up with argument-dependent lookup, as in a call.
 
   SYCL_KHR_KERNEL() void scale(float *p, float s);
   launch_task(q, scale, p, 2.0f); // as launch_task(q, kernel_function<scale>, p, 2.0f)
+
+  template <auto *Func, int Dims, typename... Args>
+  void launch_grouped(const sycl::queue &q, sycl::range<Dims> global,
+                      sycl::range<Dims> local,
+                      [[clang::sycl_kernel_name(sycl::nd_item<Dims>)]]
+                      kernel_function_s<Func>,
+                      Args &&...args);
+
+  SYCL_KHR_KERNEL() void fill(sycl::nd_item<1> it, float *p);
+  launch_grouped(q, g, l, fill, p); // fill is resolved as fill(nd_item<1>, p)
   }];
 }
 

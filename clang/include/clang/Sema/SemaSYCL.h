@@ -400,11 +400,14 @@ public:
   ExprResult BuildSYCLResolveKernelFunctionCall(CallExpr *TheCall);
 
   /// Resolve the name of a SYCL free function kernel the way the unevaluated
-  /// call \p Kernel(\p Args...) would. Returns the selected kernel, or null if
-  /// the call was diagnosed.
-  /// \p ForLaunch selects diagnostics for a launch function's kernel argument
-  /// rather than for __builtin_sycl_resolve_kernel_function.
+  /// call \p Kernel(\p Args...) would, or, for each type in
+  /// \p ImplicitArgTypes, the call with a leading argument of that type that
+  /// the launch provides. Exactly one of these calls must select a kernel.
+  /// Returns the selected kernel, or null if diagnosed. \p ForLaunch selects
+  /// diagnostics for a launch function's kernel argument rather than for
+  /// __builtin_sycl_resolve_kernel_function.
   FunctionDecl *ResolveKernelName(Expr *Kernel, ArrayRef<Expr *> Args,
+                                  ArrayRef<QualType> ImplicitArgTypes,
                                   SourceLocation RParenLoc, bool ForLaunch);
   /// Check the function that the resolved call \p KernelCall selects as a
   /// free function kernel. Returns it, or null if diagnosed.
