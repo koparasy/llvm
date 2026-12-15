@@ -3909,6 +3909,31 @@ implicitly inherit this attribute.
   }];
 }
 
+def SYCLKernelNameDocs : Documentation {
+  let Category = DocCatVariable;
+  let Heading = "sycl_kernel_name";
+  let Content = [{
+This attribute applies to a parameter of a SYCL kernel launch function whose
+type is a specialization of a class template with a single non-type template
+parameter, such as ``template <auto *Func> struct kernel_function_s``. In a call
+to the launch function, the argument for that parameter may name a SYCL free
+function kernel instead. The compiler resolves the name the way the call
+``name(args...)`` would, where ``args`` are the arguments that follow it in the
+launch call, and passes a value of the specialization for the selected kernel.
+An unqualified name is looked up with argument-dependent lookup, as in a call.
+
+.. code-block:: c++
+
+  template <auto *Func, typename... Args>
+  void launch_task(const sycl::queue &q,
+                   [[clang::sycl_kernel_name]] kernel_function_s<Func>,
+                   Args &&...args);
+
+  SYCL_KHR_KERNEL() void scale(float *p, float s);
+  launch_task(q, scale, p, 2.0f); // as launch_task(q, kernel_function<scale>, p, 2.0f)
+  }];
+}
+
 def SYCLDeviceOnlyDocs : Documentation {
   let Category = DocCatFunction;
   let Heading = "sycl_device_only";

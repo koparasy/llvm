@@ -640,6 +640,11 @@ private:
   /// Used by code completion for ranking.
   PreferredTypeBuilder PreferredType;
 
+  /// The start of the argument being parsed of the innermost call being parsed,
+  /// if that argument may name the SYCL free function kernel that the call
+  /// launches (see isCalleeName), else invalid.
+  SourceLocation SYCLKernelNameArgLoc;
+
   unsigned short ParenCount = 0, BracketCount = 0, BraceCount = 0;
   unsigned short MisplacedModuleBeginCount = 0;
 
@@ -4118,6 +4123,18 @@ private:
 
   /// Returns true if the next token cannot start an expression.
   bool isNotExpressionStart();
+
+  /// Whether the id-expression that starts at \p NameLoc and ends before the
+  /// current token names the callee of a call, for which argument-dependent
+  /// lookup applies: it is followed by '(', or it is an entire argument of a
+  /// call to a SYCL launch function that may name the free function kernel to
+  /// launch, which the call resolves with the arguments that follow it (the
+  /// same way that a CUDA kernel launch treats a name followed by '<<<').
+  bool isCalleeName(SourceLocation NameLoc) const {
+    return Tok.is(tok::l_paren) ||
+           (NameLoc.isValid() && NameLoc == SYCLKernelNameArgLoc &&
+            Tok.isOneOf(tok::comma, tok::r_paren));
+  }
 
   /// Returns true if the next token would start a postfix-expression
   /// suffix.

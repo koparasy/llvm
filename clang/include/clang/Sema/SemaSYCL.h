@@ -398,6 +398,31 @@ public:
   /// a call to a SYCL free function kernel, and build a pointer to the selected
   /// kernel.
   ExprResult BuildSYCLResolveKernelFunctionCall(CallExpr *TheCall);
+
+  /// Resolve the name of a SYCL free function kernel the way the unevaluated
+  /// call \p Kernel(\p Args...) would. Returns the selected kernel, or null if
+  /// the call was diagnosed.
+  /// \p ForLaunch selects diagnostics for a launch function's kernel argument
+  /// rather than for __builtin_sycl_resolve_kernel_function.
+  FunctionDecl *ResolveKernelName(Expr *Kernel, ArrayRef<Expr *> Args,
+                                  SourceLocation RParenLoc, bool ForLaunch);
+  /// Check the function that the resolved call \p KernelCall selects as a
+  /// free function kernel. Returns it, or null if diagnosed.
+  FunctionDecl *checkResolvedKernelCall(Expr *KernelCall, bool ForLaunch);
+
+  /// The argument positions at which a call to \p Fn may take the name of a
+  /// free function kernel: those of the parameters declared
+  /// [[clang::sycl_kernel_name]] in the functions \p Fn names.
+  void getKernelNameArgPositions(const Expr *Fn,
+                                 SmallVectorImpl<unsigned> &Positions);
+
+  /// In a call to a launch function, replace an argument that names a free
+  /// function kernel for a [[clang::sycl_kernel_name]] parameter with a value
+  /// of that parameter's class template specialized for the selected kernel.
+  /// The kernel is resolved with the arguments that follow it. Returns true
+  /// on error.
+  bool RewriteKernelNameArgument(Expr *Fn, MultiExprArg Args,
+                                 SourceLocation RParenLoc);
   /// Whether \p D is the forward declaration in the integration header.
   bool isInIntegrationHeader(const Decl *D);
   /// Whether \p D is a declaration in the application's code that ordinary
@@ -485,6 +510,7 @@ public:
                                        ParsedType ParsedTy);
 
   void handleSYCLExternalAttr(Decl *D, const ParsedAttr &AL);
+  void handleSYCLKernelNameAttr(Decl *D, const ParsedAttr &AL);
   void handleKernelAttr(Decl *D, const ParsedAttr &AL);
   void handleSYCLTypeAttr(Decl *D, const ParsedAttr &AL);
   void handleSYCLDeviceAttr(Decl *D, const ParsedAttr &AL);

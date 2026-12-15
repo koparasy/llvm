@@ -14094,14 +14094,17 @@ def err_sycl_add_ir_attribute_invalid_filter : Error<
 // (__builtin_sycl_resolve_kernel_function, used by the
 // SYCL_EXT_ONEAPI_KERNEL_FUNCTION macro).
 def err_sycl_resolve_kernel_function_not_free_function : Error<
-  "the function resolved by '__builtin_sycl_resolve_kernel_function' is not a "
-  "SYCL free function kernel">;
+  "%select{the function resolved by '__builtin_sycl_resolve_kernel_function'|"
+  "function %1}0 is not a SYCL free function kernel">;
 def err_sycl_resolve_kernel_function_declared_after : Error<
   "host compilation selects free function kernel %0 of type %1, which is not "
   "visible during device compilation; declare the kernel before the launch">;
+def err_sycl_kernel_name_param_type : Error<
+  "parameter declared 'sycl_kernel_name' has type %0, which is not a "
+  "specialization of a class template">;
 def err_sycl_resolve_kernel_function_not_a_call : Error<
-  "argument to '__builtin_sycl_resolve_kernel_function' must be a call to a "
-  "SYCL free function kernel">;
+  "%select{argument to '__builtin_sycl_resolve_kernel_function' must be a call "
+  "to|kernel argument must name}0 a SYCL free function kernel">;
 def warn_sycl_old_and_new_kernel_attributes : Warning<
   "kernel has both attribute %0 and kernel properties; if the kernel "
   "properties contains the property \"%1\" it will be ignored">,

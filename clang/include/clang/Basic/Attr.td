@@ -1729,6 +1729,13 @@ def SYCLDeviceOnly : InheritableAttr {
 }
 def : MutualExclusions<[SYCLDevice, SYCLDeviceOnly]>;
 
+def SYCLKernelName : InheritableParamAttr {
+  let Spellings = [Clang<"sycl_kernel_name">];
+  let Subjects = SubjectList<[ParmVar]>;
+  let LangOpts = [SYCLIsDevice, SYCLIsHost];
+  let Documentation = [SYCLKernelNameDocs];
+}
+
 def SYCLGlobalVar : InheritableAttr {
   let Spellings = [GNU<"sycl_global_var">];
   let Subjects = SubjectList<[GlobalStorageNonLocalVar], ErrorDiag>;

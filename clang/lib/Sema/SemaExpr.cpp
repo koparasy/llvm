@@ -7185,6 +7185,13 @@ ExprResult Sema::BuildCallExpr(Scope *Scope, Expr *Fn, SourceLocation LParenLoc,
       }
     }
 
+    // A SYCL launch function may take the name of a free function kernel for
+    // a [[clang::sycl_kernel_name]] parameter: resolve it with the arguments
+    // that follow it and pass the kernel's selector instead.
+    if (getLangOpts().isSYCL() &&
+        SYCL().RewriteKernelNameArgument(Fn, ArgExprs, RParenLoc))
+      return ExprError();
+
     // Determine whether this is a call to an object (C++ [over.call.object]).
     if (Fn->getType()->isRecordType())
       return BuildCallToObjectOfClassType(Scope, Fn, LParenLoc, ArgExprs,
